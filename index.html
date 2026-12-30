@@ -52,8 +52,8 @@ const G=id=>db.groups.find(x=>x.id===id), S=id=>db.students.find(x=>x.id===id);
 const TYPES=['حفظ جديد','مراجعة','تلاوة'], STATUS=['لم يبدأ','قيد الحفظ','تم التسميع','يحتاج إلى إعادة'], ATT=['حاضر','غائب','غائب بعذر','متأخر'];
 const open=sid=>db.tasks.filter(t=>t.sid===sid&&t.status!==STATUS[2]);
 const done=sid=>db.tasks.filter(t=>t.sid===sid&&t.status===STATUS[2]);
-const late=t=>t.status!==STATUS[2]&&t.due&&t.due<day();
-const range=t=>`${t.surah} — ${t.unit} ${t.from} إلى ${t.to}`;
+const late=()=>false;
+const range=t=>t.label||`${t.surah} — ${t.unit} ${t.from} إلى ${t.to}`;
 function rate(sid){const a=Object.values(db.att).map(r=>r[sid]).filter(v=>v&&v!==ATT[2]);return a.length?Math.round(a.filter(v=>v===ATT[0]||v===ATT[3]).length/a.length*100)+'%':'—'}
 const btn=(txt,act,id='',cls='')=>`<button class="${cls}" data-a="${act}" data-id="${id}">${txt}</button>`;
 const link=s=>`<a data-a="student" data-id="${s.id}">${esc(s.name)}</a>`;
@@ -61,8 +61,9 @@ const empty=t=>`<div class="empty">${t}</div>`;
 const table=(h,rows)=>rows.length?`<div class="wrap"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`:empty('لا توجد بيانات بعد');
 const stat=(l,v)=>`<div class="card stat"><b>${v}</b>${l}</div>`;
 
-function studentTable(list){return table(['الطالب','الصف','المطلوبات','الحضور'],list.sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(s=>[link(s),esc(s.grade),open(s.id).length,rate(s.id)]))}
-
+const lastRec=sid=>db.tasks.filter(t=>t.sid===sid).flatMap(t=>(t.log||[]).map(l=>({...l,what:t.type+' ، '+range(t)}))).sort((a,b)=>a.date.localeCompare(b.date)).pop();
+const lastText=sid=>{const l=lastRec(sid);return l?`آخر تسميع: ${l.what} ، التقييم: ${l.rating} (${l.date})`:'لم يسمّع بعد'};
+function studentTable(list){return list.sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(s=>`<div class="card">${link(s)} <small>${esc(s.grade)}</small><br><small>${esc(lastText(s.id))}</small><div class="row">${btn('+ مطلوب','addTask',s.id)}${btn('التسميع ('+open(s.id).length+')','student',s.id,'s')}</div></div>`).join('')||empty('لا يوجد طلاب هنا')}
 const views={
 home(){const need=db.students.filter(s=>open(s.id).some(t=>late(t)||t.status===STATUS[3]));
  return `<div class="row"><img class="logo" src="${LOGO}" alt="شعار المركز"><h2>مركز اليرموك القرآني</h2></div>
@@ -75,11 +76,10 @@ group(id){const g=G(id),all=db.students.filter(s=>s.gid===id),list=all.filter(s=
  <div class="row">${btn('+ طالب','editStudent')}${btn('صور المطلوبات','img',id)}${btn('تقرير أسبوعي','week',id)}${btn('تعديل الشعبة','editGroup',id,'s')}</div>
  <div class="row"><input id="q" placeholder="ابحث بالاسم" value="${esc(query)}"><select id="gr"><option value="">كل الصفوف</option>${[...new Set(all.map(s=>s.grade))].map(x=>`<option ${x===grade?'selected':''}>${esc(x)}</option>`).join('')}</select></div>${studentTable(list)}`},
 student(id){const s=S(id);
- const rows=l=>l.map(t=>[t.type,esc(range(t)),t.due||'—',t.status+(late(t)?' (متأخر)':''),esc([t.date,t.rating,t.errors,t.note].filter(Boolean).join(' | ')),btn('تسميع','recite',t.id)+' '+btn('تعديل','editTask',t.id,'s')+' '+btn('حذف','delTask',t.id,'d')]);
- const h=['النوع','المطلوب','الموعد','الحالة','التقييم والملاحظات',''];
- return `<h2>${esc(s.name)}</h2><p>${esc(G(s.gid).name)}، ${esc(s.grade)}، انضم ${s.join}<br>${esc(s.note)}</p>
- <div class="row">${btn('+ مطلوب','editTask')}${btn('صورة المطلوبات','img1',id)}${btn('تقرير أسبوعي','week1',id)}${btn('تعديل / نقل','editStudent',id,'s')}${btn('حذف الطالب','delStudent',id,'d')}</div>
- <h3>المطلوبات الحالية</h3>${table(h,rows(open(id)))}<h3>سجل الإنجازات</h3>${table(h,rows(done(id)))}
+ const cards=l=>l.map(t=>{const r=(t.log||[]).at(-1);return `<div class="card"><b>${esc(t.type)}: ${esc(range(t))}</b><br>${esc(t.status)}${r?` ، ${esc(r.rating)} ، ${r.date}`:''}<br><small>${esc([t.note,r?.errors].filter(Boolean).join(' | '))}</small><div class="row">${btn('تسميع','recite',t.id)}${btn('تعديل','editTask',t.id,'s')}${btn('حذف','delTask',t.id,'d')}</div></div>`}).join('')||empty('لا يوجد');
+ return `<h2>${esc(s.name)}</h2><p>${esc(G(s.gid).name)}، ${esc(s.grade)}<br>${esc(s.note)}<br>${esc(lastText(id))}</p>
+ <div class="row">${btn('+ مطلوب','editTask')}${btn('إرسال المطلوبات','img1',id)}${btn('تقرير أسبوعي','week1',id,'s')}${btn('تعديل / نقل','editStudent',id,'s')}${btn('حذف الطالب','delStudent',id,'d')}</div>
+ <h3>المطلوبات الحالية</h3>${cards(open(id))}<h3>سجل الإنجازات</h3>${cards(done(id).reverse())}
  <h3>الحضور (${rate(id)})</h3>${table(['التاريخ','الحالة'],Object.entries(db.att).filter(([,r])=>r[id]).sort().reverse().map(([k,r])=>[k.split('|')[0],r[id]]))}`},
 att(){const gid=view[1]||'g1',d=view[2]||day(),r=db.att[d+'|'+gid]||{},v=Object.values(r);
  return `<h2>تسجيل الحضور</h2><div class="row"><select id="ag">${db.groups.map(g=>`<option value="${g.id}" ${g.id===gid?'selected':''}>${esc(g.name)}</option>`).join('')}</select><input type="date" id="ad" value="${d}"></div>
@@ -123,14 +123,14 @@ async function show(make,title,gid,name,extra=''){const d=$('dialog');d.innerHTM
  $('#png').onclick=async()=>(await render2(make(),title,gid,false))[0].toBlob(b=>file(b,name+'.png'));
  d.querySelectorAll('input').forEach(i=>i.onchange=up);d.showModal();await up()}
 function preview(list,weekly,full){if(!list.length)return alert('لا يوجد طلاب');const gid=list[0].gid,since=full?'':weekly?ago(6):null;
- const make=()=>list.flatMap(s=>{const L=[[s.name+' ، '+s.grade,1]],o=open(s.id),due=$('#od')?.checked??true,note=$('#on')?.checked??true;
-  TYPES.forEach(ty=>{const ts=o.filter(t=>t.type===ty);if(ts.length)L.push([ty,1]);ts.forEach(t=>{L.push(['• '+range(t),0]);if(due&&t.due)L.push(['موعد التسميع: '+t.due,0]);if(note&&t.note)L.push(['ملاحظة: '+t.note,0])})});
+ const make=()=>list.flatMap(s=>{const L=[[s.name+' ، '+s.grade,1],[lastText(s.id),0]],o=open(s.id),note=$('#on')?.checked??true;
+  TYPES.forEach(ty=>{const ts=o.filter(t=>t.type===ty);if(ts.length)L.push([ty,1]);ts.forEach(t=>{L.push(['• '+range(t),0]);if(note&&t.note)L.push(['ملاحظة: '+t.note,0])})});
   if(!o.length)L.push(['لا توجد مطلوبات حالية',0]);
   if(since!==null){L.push(['الإنجازات ونتائج التسميع',1]);db.tasks.filter(t=>t.sid===s.id).forEach(t=>(t.log||[]).filter(l=>l.date>=since).forEach(l=>L.push([`${l.date}: ${t.type} ${range(t)} ، ${l.rating} ، ${l.status} ${l.errors||''}`,0])));
    const a=Object.entries(db.att).filter(([k,r])=>k.slice(0,10)>=since&&r[s.id]).map(([,r])=>r[s.id]);L.push(['الحضور: '+ATT.map(v=>v+' '+a.filter(y=>y===v).length).join(' ، '),1])}
   if(note){if(s.note)L.push(['ملاحظات المعلم: '+s.note,0]);if(full)(s.notes||[]).forEach(n=>L.push([n.date+': '+n.text,0]))}
   return card(L)});
- show(make,(full?'تقرير الطالب ':weekly?'التقرير الأسبوعي ':'المطلوبات ')+day(),gid,(list.length>1?G(gid).name:list[0].name)+'-'+day(),'<div class="row"><label><input type="checkbox" id="od" checked> الموعد</label><label><input type="checkbox" id="on" checked> الملاحظات</label></div>')}
+ show(make,(full?'تقرير الطالب ':weekly?'التقرير الأسبوعي ':'المطلوبات ')+day(),gid,(list.length>1?G(gid).name:list[0].name)+'-'+day(),'<div class="row"><label><input type="checkbox" id="on" checked> الملاحظات</label></div>')}
 function sheet(gid,from,to){const ds=dates(gid).filter(d=>d>=from&&d<=to&&db.att[d+'|'+gid]).reverse();if(!ds.length)return alert('لا يوجد حضور مسجل في هذا التاريخ');
  const studs=db.students.filter(s=>s.gid===gid).sort(byName),blocks=[],size=from===to?1:6;
  for(let i=0;i<ds.length;i+=size){const part=ds.slice(i,i+size),head=row(['الطالب',...(from===to?['الحالة']:part.map(d=>d.slice(5)))],true);blocks.push(head);
@@ -150,10 +150,8 @@ editStudent(id){const s=S(id)||{gid:view[0]==='group'?view[1]:'g1',join:day()};
  v.name=v.name.trim();if(!v.name||db.students.some(o=>o.id!==id&&o.name===v.name&&o.gid===v.gid)){alert('الاسم فارغ أو مكرر في الشعبة');return false}
  id?Object.assign(S(id),v):db.students.push({id:uid(),...v})})},
 editGroup(id){const g=G(id);form('تعديل الشعبة',[['name','الاسم',g.name],['grades','الصفوف',g.grades]],v=>{Object.assign(g,v)})},
-editTask(id){const t=db.tasks.find(x=>x.id===id)||{sid:view[1],assigned:day(),status:STATUS[0]};
- form('المطلوب',[['type','النوع',t.type,TYPES],['surah','السورة',t.surah],['unit','التحديد',t.unit,['آية','صفحة']],['from','من',t.from,'number'],['to','إلى',t.to,'number'],['assigned','تاريخ التكليف',t.assigned,'date'],['due','موعد التسميع',t.due,'date'],['status','الحالة',t.status,id&&t.status===STATUS[2]?[STATUS[2]]:[STATUS[0],STATUS[1],STATUS[3]]],['note','ملاحظات',t.note]],v=>{
- if(+v.from<1||+v.to<+v.from){alert('تحقق من نطاق البداية والنهاية');return false}
- id?Object.assign(t,v):db.tasks.push({...t,...v,id:uid()})})},
+addTask(sid){view=['student',sid];act.editTask('')},
+editTask(id){taskForm(id)},
 recite(id){const t=db.tasks.find(x=>x.id===id);
  form('تسجيل التسميع: '+esc(range(t)),[['date','التاريخ',day(),'date'],['rating','التقييم','ممتاز',['ممتاز','جيد جداً','جيد','مقبول','ضعيف']],['status','النتيجة',STATUS[2],[[STATUS[2],'أتقن'],[STATUS[3],'يحتاج إلى إعادة']]],['errors','الأخطاء والملاحظات']],v=>{Object.assign(t,v);(t.log=t.log||[]).push(v)})},
 delTask(id){ask('حذف هذا المطلوب مع سجل تسميعه نهائياً؟').then(ok=>{if(!ok)return;db.tasks=db.tasks.filter(t=>t.id!==id);save();render()})},
@@ -195,6 +193,30 @@ report(id){preview([S(id)],false,true)},
 lnote(k){form('ملاحظة الحصة',[['note','الملاحظة',db.notes[k]]],v=>{db.notes[k]=v.note})},
 snote(id){form('ملاحظة جديدة',[['note','الملاحظة']],v=>{(S(id).notes=S(id).notes||[]).push({date:day(),text:v.note})})}});
 document.addEventListener('change',e=>{const g=e.target.dataset.logo,f=g&&e.target.files[0];if(!f)return;if(f.size>1e6)return alert('اختر صورة أصغر من 1 ميغابايت');const r=new FileReader();r.onload=()=>{G(g).logo=r.result;save();render()};r.readAsDataURL(f)});
+const SURAHS='الفاتحة,البقرة,آل عمران,النساء,المائدة,الأنعام,الأعراف,الأنفال,التوبة,يونس,هود,يوسف,الرعد,إبراهيم,الحجر,النحل,الإسراء,الكهف,مريم,طه,الأنبياء,الحج,المؤمنون,النور,الفرقان,الشعراء,النمل,القصص,العنكبوت,الروم,لقمان,السجدة,الأحزاب,سبأ,فاطر,يس,الصافات,ص,الزمر,غافر,فصلت,الشورى,الزخرف,الدخان,الجاثية,الأحقاف,محمد,الفتح,الحجرات,ق,الذاريات,الطور,النجم,القمر,الرحمن,الواقعة,الحديد,المجادلة,الحشر,الممتحنة,الصف,الجمعة,المنافقون,التغابن,الطلاق,التحريم,الملك,القلم,الحاقة,المعارج,نوح,الجن,المزمل,المدثر,القيامة,الإنسان,المرسلات,النبأ,النازعات,عبس,التكوير,الانفطار,المطففين,الانشقاق,البروج,الطارق,الأعلى,الغاشية,الفجر,البلد,الشمس,الليل,الضحى,الشرح,التين,العلق,القدر,البينة,الزلزلة,العاديات,القارعة,التكاثر,العصر,الهمزة,الفيل,قريش,الماعون,الكوثر,الكافرون,النصر,المسد,الإخلاص,الفلق,الناس'.split(',');
+const AYAT=[7,286,200,176,120,165,206,75,129,109,123,111,43,52,99,128,111,110,98,135,112,78,118,64,77,227,93,88,69,60,34,30,73,54,45,83,182,88,75,85,54,53,89,59,37,35,38,29,18,45,60,49,62,55,78,96,29,22,24,13,14,11,11,18,12,12,30,52,52,44,28,28,20,56,40,31,50,40,46,42,29,19,36,25,22,17,19,26,30,20,15,21,11,8,8,19,5,8,8,11,11,8,3,9,5,4,7,3,6,3,5,4,5,6];
+const JUZ='1:1,2:142,2:253,3:93,4:24,4:148,5:82,6:111,7:88,8:41,9:93,11:6,12:53,15:1,17:1,18:75,21:1,23:1,25:21,27:56,29:46,33:31,36:28,39:32,41:47,46:1,51:31,58:1,67:1,78:1'.split(',').map(x=>x.split(':').map(Number));
+const offset=s=>AYAT.slice(0,s).reduce((a,b)=>a+b,0), pos=([s,a])=>offset(s-1)+a;
+function span(j,s){if(!j)return [1,AYAT[s]];const a=pos(JUZ[j-1]),b=j<30?pos(JUZ[j])-1:6236,o=offset(s),lo=Math.max(1,a-o),hi=Math.min(AYAT[s],b-o);return lo<=hi?[lo,hi]:null}
+function taskForm(id){const t=db.tasks.find(x=>x.id===id)||{sid:view[1],status:STATUS[0],type:TYPES[0]},k=t.pick||{j:30,s:''},d=$('dialog');
+ const op=(v,l,sel)=>`<option value="${v}" ${String(v)===String(sel)?'selected':''}>${l}</option>`;
+ d.innerHTML=`<h3>المطلوب</h3>${id?`<p>الحالي: ${esc(range(t))}</p>`:''}<label>النوع<select id="ty">${TYPES.map(v=>op(v,v,t.type)).join('')}</select></label><label>الجزء<select id="j">${op(0,'كل السور (بدون جزء)',k.j)}${JUZ.map((_,i)=>op(i+1,'الجزء '+(i+1),k.j)).join('')}</select></label><label>السورة<select id="su"></select></label><label id="ml">المقدار<select id="m"></select></label><div class="row" id="ft"><label>من<select id="fr"></select></label><label>إلى<select id="to"></select></label></div><div id="pg" class="row"><label>من صفحة<input id="p1" type="number" min="1" max="604"></label><label>إلى صفحة<input id="p2" type="number" min="1" max="604"></label></div>${t.status===STATUS[2]?'':`<label>الحالة<select id="st">${[STATUS[0],STATUS[1],STATUS[3]].map(v=>op(v,v,t.status)).join('')}</select></label>`}<label>ملاحظات<input id="nt" value="${esc(t.note)}"></label><div class="row"><button id="ok">حفظ</button><button class="s" data-a="close">إلغاء</button></div>`;
+ const q=i=>d.querySelector('#'+i), J=()=>+q('j').value;
+ const surahs=sel=>{const j=J();q('su').innerHTML=(j?op('all','الجزء كامل',sel):op('','اختر السورة',sel))+SURAHS.map((n,i)=>span(j,i)?op(i,n,sel):'').join('');modes(k.mode)};
+ const modes=sel=>{const v=q('su').value,one=v!=='all'&&v!=='';q('ml').hidden=!one;if(one){const [a,b]=span(J(),+v),part=a>1||b<AYAT[v];q('m').innerHTML=op('full','السورة كاملة',sel)+(part?op('juz',`ما في الجزء منها (${a}–${b})`,sel):'')+op('ayat','آيات محددة',sel)+op('page','صفحات',sel)}ayat()};
+ const ayat=()=>{const v=q('su').value,m=q('ml').hidden?'':q('m').value;q('ft').hidden=m!=='ayat';q('pg').hidden=m!=='page';if(m!=='ayat')return;const [a,b]=span(J(),+v),list=sel=>Array.from({length:b-a+1},(_,i)=>op(a+i,a+i,sel)).join('');q('fr').innerHTML=list(k.from??a);q('to').innerHTML=list(k.to??b)};
+ q('j').onchange=()=>surahs(J()?'all':'');q('su').onchange=()=>modes('full');q('m').onchange=ayat;surahs(k.s);
+ if(k.mode==='page'){q('p1').value=k.from;q('p2').value=k.to}
+ q('ok').onclick=()=>{const j=J(),v=q('su').value;let label=t.label,pick=t.pick;
+  if(v==='all'){label=`الجزء ${j} كاملاً`;pick={j,s:v}}
+  else if(v!==''){const s=+v,mode=q('m').value,[a,b]=span(j,s),n='سورة '+SURAHS[s];let from,to;
+   if(mode==='full')label=n+' كاملة';else if(mode==='juz')label=`${n}: الآيات ${a}–${b}`;
+   else{from=+q(mode==='ayat'?'fr':'p1').value;to=+q(mode==='ayat'?'to':'p2').value;if(!from||to<from)return alert('تحقق من البداية والنهاية');label=`${n}: ${mode==='ayat'?'الآيات':'الصفحات'} ${from}–${to}`}
+   pick={j,s,mode,from,to}}
+  else if(!id)return alert('اختر السورة');
+  const val={type:q('ty').value,note:q('nt').value,label,pick};if(q('st'))val.status=q('st').value;
+  if(id)Object.assign(t,val);else db.tasks.push({...t,...val,id:uid()});save();d.close();render()};
+ if(!d.open)d.showModal()}
 navigator.storage?.persist?.();
 render();
 </script>
